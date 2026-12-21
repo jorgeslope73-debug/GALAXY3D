@@ -4,6 +4,8 @@
   if(!PROTOCOL)throw new Error('GalaxyNetProtocol no cargado');
   const isIOS=/iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
   const isMobile=document.documentElement.classList.contains('handheld-device')||matchMedia('(pointer:coarse)').matches||/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  // Opt in to drawing every browser frame during combat.
+  const maxFps=new URLSearchParams(location.search).get('fps')==='max';
   const perfDebug=new URLSearchParams(location.search).get('debug')==='1';
   const i18n=window.GalaxyI18n||null;
   const tr=(key,vars)=>i18n?i18n.t(key,vars):key;
@@ -372,7 +374,7 @@
       v.ready=false;v.x=0;v.y=0;v.r=0;v.vx=0;v.vy=0;v.lastAt=0;
     }
   }
-  const perfStats=perfDebug?{lastPaint:0,windowStart:performance.now(),frames:0,longFrames:0,maxFrame:0,lastFrame:0,parseMs:0,parseCount:0,localErrMax:0,report:{fps:0,long:0,max:0,frame:0,parse:0,localErr:0,heap:-1,players:0,bullets:0,flares:0,asteroids:0,meteors:0,pickups:0,impacts:0,wsBuf:0,p2pBuf:0,p2pPeers:0,queue:0,physicsTickAvg:0,physicsTickMax:0,physicsDrops:0}}:null;
+  const perfStats=perfDebug?{flushSum:0,flushCount:0,flushAvg:0,lastPaint:0,windowStart:performance.now(),frames:0,longFrames:0,maxFrame:0,lastFrame:0,parseMs:0,parseCount:0,localErrMax:0,report:{fps:0,long:0,max:0,frame:0,parse:0,localErr:0,heap:-1,players:0,bullets:0,flares:0,asteroids:0,meteors:0,pickups:0,impacts:0,wsBuf:0,p2pBuf:0,p2pPeers:0,queue:0,physicsTickAvg:0,physicsTickMax:0,physicsDrops:0}}:null;
   // Cadencia de pintado adaptativa. El antiguo umbral fijo de 10,5 ms podia
   // convertir un monitor de 100/110 Hz en ~50/55 FPS. Medimos el RAF real y
   // usamos un divisor entero estable: 60/75/100 Hz pintan cada RAF; 120/144/
@@ -383,7 +385,7 @@
   function sampleDisplayRefresh(now){
     if(displaySampleLast){
       const dt=now-displaySampleLast;
-      if(dt>=4&&dt<=25){
+      if(dt>=1000/370&&dt<=25){
         displaySampleTotal+=dt;displaySampleCount++;
         if(displaySampleCount>=30){
           const hz=1000/(displaySampleTotal/displaySampleCount);
@@ -7027,14 +7029,18 @@
       scene3D=null;
       renderCadenceTick=0;
       lastPaintAt=0;
-      if(perfStats)perfStats.lastPaint=0;
+      if(perfStats){
+        perfStats.lastPaint=0;perfStats.windowStart=now;
+        perfStats.frames=perfStats.longFrames=perfStats.maxFrame=0;
+        perfStats.flushSum=perfStats.flushCount=0;
+      }
       return;
     }
 
     // Fisica y controles siguen ejecutandose en todos los RAF. Solo el pintado
     // usa un divisor entero para conservar un frame pacing regular.
     renderCadenceTick++;
-    if(renderDivisor>1&&(renderCadenceTick%renderDivisor)!==0)return;
+    if(!maxFps&&renderDivisor>1&&(renderCadenceTick%renderDivisor)!==0)return;
     lastPaintAt=now;
     if(netDebug)netMetrics.frames++;
     if(perfStats){
@@ -7047,6 +7053,8 @@
       if(now-perfStats.windowStart>=5000){
         const seconds=(now-perfStats.windowStart)/1000;
         const dbg=collectPerfDebugSnapshot();
+        perfStats.flushAvg=perfStats.flushSum/Math.max(1,perfStats.flushCount);
+        perfStats.flushSum=perfStats.flushCount=0;
         perfStats.report={fps:seconds>0?perfStats.frames/seconds:0,long:perfStats.longFrames,max:perfStats.maxFrame,frame:perfStats.lastFrame,parse:perfStats.parseCount?perfStats.parseMs/perfStats.parseCount:0,localErr:perfStats.localErrMax,...dbg};
         perfStats.windowStart=now;perfStats.frames=0;perfStats.longFrames=0;perfStats.maxFrame=0;perfStats.parseMs=0;perfStats.parseCount=0;perfStats.localErrMax=0;
       }
@@ -7254,7 +7262,12 @@
       const old=playback&&!local?(playback.previous.players||[]).find(v=>v.i===p.i):previousLookup.players.get(p.i);
       drawShip(p,old,blend,now,playback?{interpolated:!local,simTime:local?state.simTime:playback.simTime}:null);
     }
-    window.Galaxy3D.flush(ctx);
+    const flushStart=perfStats?performance.now():0;
+    const painted3D=window.Galaxy3D.flush(ctx);
+    if(perfStats&&painted3D){
+      perfStats.flushSum+=performance.now()-flushStart;
+      perfStats.flushCount++;
+    }
     drawCollectibleOverlays(renderState,blend,nowSec);
     if(shockwaveFx.length){
       let write=0;
@@ -7293,13 +7306,15 @@
       ctx.setTransform(1,0,0,1,0,0);
       ctx.globalCompositeOperation='source-over';
       ctx.globalAlpha=.82;
-      ctx.fillStyle='rgba(0,0,0,.68)';ctx.fillRect(8,8,520,120);
+      ctx.fillStyle='rgba(0,0,0,.68)';ctx.fillRect(8,8,520,160);
       ctx.globalAlpha=1;ctx.fillStyle='#8dffb0';ctx.font='12px Arial,Helvetica,sans-serif';ctx.textAlign='left';ctx.textBaseline='top';
       ctx.fillText(`FPS ${r.fps.toFixed(0)}  FRAME ${r.frame.toFixed(1)}ms  MAX ${r.max.toFixed(1)}ms  >25ms ${r.long}/5s`,16,16);
       ctx.fillText(`JSON ${r.parse.toFixed(2)}ms  ERR ${r.localErr.toFixed(1)}px  HEAP ${r.heap>=0?r.heap.toFixed(1)+' MB':'n/d'}`,16,36);
       ctx.fillText(`OBJ P${r.players} B${r.bullets} F${r.flares} A${r.asteroids} M${r.meteors} PK${r.pickups} FX${r.impacts}`,16,56);
       ctx.fillText(`NET WS ${Math.round(r.wsBuf/1024)} KB  P2P ${Math.round(r.p2pBuf/1024)} KB/${r.p2pPeers} peers  Q ${r.queue}`,16,76);
       ctx.fillText(`PHYS ${r.physicsTickAvg.toFixed(2)}ms avg  ${r.physicsTickMax.toFixed(2)}ms max  DROPS ${r.physicsDrops}`,16,96);
+      ctx.fillText(`${maxFps?'MAX':'AUTO'}  RAF ~${Math.round(measuredRefreshHz)} Hz  / ${maxFps?1:renderDivisor}  CPU flush 3D + copia ${perfStats.flushAvg.toFixed(2)} ms`,16,116);
+      ctx.fillText(`WebGL ${window.Galaxy3D.renderSize||'-'}  Draw calls ${canvas.dataset.meshes||0}  Triángulos ${canvas.dataset.triangles||0}`,16,136);
       ctx.restore();
     }
   }

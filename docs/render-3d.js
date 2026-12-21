@@ -28,6 +28,7 @@
     ready:assetsReady,
     get requested(){return true;},
     get active(){return !!(assetsComplete&&world&&!world.lost&&!failed);},
+    get renderSize(){return world?.renderSize;},
     get rocketTailOffset(){return world?.rocketTailOffset||10;},
     async prepareMatch(width,height){
       const loaded=await assetsReady;
@@ -587,6 +588,7 @@
         record.health.update(body);
         record.exhaust.update(record.visual,body,now,poseContext,surface.height/H);
       },
+      get renderSize(){return surface.width+'×'+surface.height;},
       flush(ctx){
         boltMesh.count=bolts;boltMesh.instanceMatrix.needsUpdate=true;
         updateEffects();
