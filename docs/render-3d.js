@@ -24,6 +24,7 @@
   }
   updateUI();
 
+  const timeFlush=new URLSearchParams(location.search).get('debug')==='1';
   window.Galaxy3D={
     ready:assetsReady,
     get requested(){return true;},
@@ -70,7 +71,12 @@
     },
     flush(ctx){
       if(!this.active)return false;
-      try{world.flush(ctx);return true;}catch(error){fallback(error);return false;}
+      const start=timeFlush?performance.now():0;
+      try{
+        world.flush(ctx);
+        if(timeFlush)this.lastFlushMs=performance.now()-start;
+        return true;
+      }catch(error){fallback(error);return false;}
     }
   };
 

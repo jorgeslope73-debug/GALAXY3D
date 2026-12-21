@@ -32,6 +32,7 @@ window.GALAXY_CONFIG = {
   }
   updateUI();
 
+  const timeFlush=new URLSearchParams(location.search).get('debug')==='1';
   window.Galaxy3D={
     ready:assetsReady,
     get requested(){return true;},
@@ -78,7 +79,12 @@ window.GALAXY_CONFIG = {
     },
     flush(ctx){
       if(!this.active)return false;
-      try{world.flush(ctx);return true;}catch(error){fallback(error);return false;}
+      const start=timeFlush?performance.now():0;
+      try{
+        world.flush(ctx);
+        if(timeFlush)this.lastFlushMs=performance.now()-start;
+        return true;
+      }catch(error){fallback(error);return false;}
     }
   };
 
@@ -20475,12 +20481,7 @@ window.GALAXY_CONFIG = {
       const old=playback&&!local?(playback.previous.players||[]).find(v=>v.i===p.i):previousLookup.players.get(p.i);
       drawShip(p,old,blend,now,playback?{interpolated:!local,simTime:local?state.simTime:playback.simTime}:null);
     }
-    const flushStart=perfStats?performance.now():0;
-    const painted3D=window.Galaxy3D.flush(ctx);
-    if(perfStats&&painted3D){
-      perfStats.flushSum+=performance.now()-flushStart;
-      perfStats.flushCount++;
-    }
+    window.Galaxy3D.flush(ctx);
     drawCollectibleOverlays(renderState,blend,nowSec);
     if(shockwaveFx.length){
       let write=0;
@@ -20515,6 +20516,10 @@ window.GALAXY_CONFIG = {
     drawLocalEntryCountdown(now);
     if(perfStats){
       const r=perfStats.report;
+      if(Number.isFinite(window.Galaxy3D.lastFlushMs)){
+        perfStats.flushSum+=window.Galaxy3D.lastFlushMs;
+        perfStats.flushCount++;
+      }
       ctx.save();
       ctx.setTransform(1,0,0,1,0,0);
       ctx.globalCompositeOperation='source-over';
